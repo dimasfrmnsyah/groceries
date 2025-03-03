@@ -11,91 +11,112 @@ class Kelola_produk extends CI_Controller
             redirect(site_url('login'));
         }
         $this->load->model('model_produk');
+        $this->load->library('upload');
     }
 
     public function index($offset = 0)
     {
-        $css = array(
-            'assets/plugins/datatables/dataTables.bootstrap.css'
-        );
-        $js = array(
-            'assets/plugins/datatables/dataTables.bootstrap.min.js'
-        );
+        $css = ['assets/plugins/datatables/dataTables.bootstrap.css'];
+        $js = ['assets/plugins/datatables/dataTables.bootstrap.min.js'];
 
         $data['result'] = $this->model_produk->show();
         $data['curr_page'] = ($offset != '') ? $offset + 1 : 1;
         $data['query'] = '';
 
-        $this->load->view('admin/layout/header', array('title' => 'Kelola Produk', 'menu' => 'kelola_produk', 'css' => $css));
+        $this->load->view('admin/layout/header', ['title' => 'Kelola Produk', 'menu' => 'kelola_produk', 'css' => $css]);
         $this->load->view('admin/master_data/kelola_produk/list', $data);
     }
 
-    public function delete($id_satuan = 0)
+    public function upload_excel()
     {
-        $referred_from = $this->agent->referrer();
-        if ($id_satuan == 0) {
-            $this->session->set_flashdata('info', 'Satuan tidak ditemukan.');
+        // Konfigurasi upload file
+        $config['upload_path'] = './uploads/';
+        $config['allowed_types'] = 'xls|xlsx';
+        $config['max_size'] = 2048;
+        $this->upload->initialize($config);
+    
+        if (!$this->upload->do_upload('file_excel')) {
+            $this->session->set_flashdata('error', $this->upload->display_errors());
+            redirect('admin/master/kelola_produk');
         } else {
-            if ($this->model_produk->delete($id_satuan)) {
-                $this->session->set_flashdata('sukses', 'Berhasil menghapus Data Produk.');
-            } else {
-                $this->session->set_flashdata('error', 'Gagal menghapus Data Produk.');
+            $file = $this->upload->data('full_path');
+            require 'vendor/autoload.php';
+            $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($file);
+            $sheet = $spreadsheet->getActiveSheet()->toArray(null, true, true, true);
+    
+            unlink($file); // Hapus file setelah diproses
+    
+            $data_produk = [];
+            foreach ($sheet as $index => $row) {
+                if ($index == 1) continue; // Lewati baris header
+    
+                $kode = trim($row['A']);
+                $nama_produk = trim($row['B']);
+                $jenis = trim($row['C']);
+                $merek = trim($row['D']);
+                $satuan = trim($row['E']);
+                $keterangan = trim($row['H']);
+    
+                // Ambil ID & nama dari database (atau buat baru jika tidak ada)
+                $jenis_id = $this->model_produk->get_or_create_jenis($jenis);
+                $merek_id = $this->model_produk->get_or_create_merek($merek);
+                $satuan_id = $this->model_produk->get_or_create_satuan($satuan);
+    
+                $data_produk[] = [
+                    'kode' => $kode,
+                    'nama_produk' => $nama_produk,
+                    'jenis_id' => $jenis_id,
+                    'nama_jenis' => $jenis, // Simpan nama jenis untuk ditampilkan
+                    'merek_id' => $merek_id,
+                    'nama_merek' => $merek, // Simpan nama merek
+                    'satuan_id' => $satuan_id,
+                    'nama_satuan' => $satuan, // Simpan nama satuan
+                    'keterangan' => $keterangan
+                ];
             }
-        }
-        redirect($referred_from, 'refresh');
-    }
-
-    public function tambah()
-    {
-        if ($this->input->post('submit')) {
-            $this->form_validation->set_rules('nama_produk', 'Nama Produk', 'trim|required');
-            if ($this->form_validation->run() == false) {
-                $this->load->view('admin/master_data/kelola_produk/tambah');
-            } else {
-                $data['nama_produk'] = $this->input->post('nama_produk');
-                if ($this->model_produk->insert($data)) {
-                    $this->session->set_flashdata('sukses', 'Berhasil menambah Data Produk.');
-                } else {
-                    $this->session->set_flashdata('error', 'Gagal menambah Data Produk.');
-                }
-                redirect(site_url('admin/master/kelola_produk'), 'refresh');
-            }
-        } else {
-            $this->load->view('admin/layout/header', array('title' => 'Tambah Produk', 'menu' => 'kelola_produk'));
-            $this->load->view('admin/master_data/kelola_produk/tambah');
-        }
-    }
-
-    public function edit($id_satuan = 0)
-    {
-        $data['satuan'] = $this->model_produk->get($id_satuan);
-        if (($id_satuan == 0) || (!$data['satuan'])) {
-            $this->session->set_flashdata('info', 'Satuan tidak ditemukan.');
-            redirect(site_url('admin/master/kelola_produk'), 'refresh');
-        }
-
-        $data['id_satuan'] = $id_satuan;
-        if ($this->input->post('submit')) {
-            $data_edit['nama_produk'] = $this->input->post('nama_produk');
-
-            // validasi
-            if ($data['satuan']->nama_produk != $data_edit['nama_produk']) {
-                $this->form_validation->set_rules('nama_produk', 'Nama Produk', 'trim|required');
-            }
-            if ($this->form_validation->run() == false) {
-                $this->load->view('admin/layout/header', array('title' => 'Edit Produk - ' . $data['satuan']->nama_produk, 'menu' => 'kelola_produk'));
-                $this->load->view('admin/master_data/kelola_produk/edit', $data);
-            } else {
-                if ($this->model_produk->update($id_satuan, $data_edit)) {
-                    $this->session->set_flashdata('sukses', 'Berhasil mengubah Data Produk.');
-                } else {
-                    $this->session->set_flashdata('error', 'Gagal mengubah Data Produk.');
-                }
-                redirect(site_url('admin/master/kelola_produk'), 'refresh');
-            }
-        } else {
-            $this->load->view('admin/layout/header', array('title' => 'Edit Produk - ' . $data['satuan']->nama_produk, 'menu' => 'kelola_produk'));
-            $this->load->view('admin/master_data/kelola_produk/edit', $data);
+    
+            $this->session->set_userdata('preview_produk', $data_produk);
+            redirect('admin/master/kelola_produk/preview');
         }
     }
-}
+    
+
+    public function preview()
+    {
+        $data['produk'] = $this->session->userdata('preview_produk');
+        if (!$data['produk']) {
+            redirect('admin/master/kelola_produk');
+        }
+
+        $this->load->view('admin/layout/header', ['title' => 'Preview Produk', 'menu' => 'kelola_produk']);
+        $this->load->view('admin/master_data/kelola_produk/preview', $data);
+    }
+
+    public function simpan_produk()
+    {
+        $produk = $this->session->userdata('preview_produk');
+        if (!$produk) {
+            redirect('admin/master/kelola_produk');
+        }
+    
+        $data_batch = [];
+        foreach ($produk as $row) {
+            $data_batch[] = [
+                'kode' => $row['kode'],
+                'nama_produk' => $row['nama_produk'],
+                'jenis_id' => $row['jenis_id'],
+                'merek_id' => $row['merek_id'],
+                'satuan_id' => $row['satuan_id'],
+                'keterangan' => $row['keterangan']
+            ];
+        }
+    
+        if (!empty($data_batch)) {
+            $this->model_produk->insert_batch($data_batch);
+        }
+    
+        $this->session->unset_userdata('preview_produk');
+        $this->session->set_flashdata('sukses', 'Data produk berhasil disimpan.');
+        redirect('admin/master/kelola_produk');
+    }
+}    
